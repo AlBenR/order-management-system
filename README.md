@@ -1,126 +1,166 @@
 # Order Management System
 
-Proyecto backend profesional construido con **Java 17 + Spring Boot**, enfocado en **arquitectura hexagonal**, **DDD** y **event-driven architecture** usando el **Transactional Outbox Pattern**.
+Backend profesional de gestión de órdenes desarrollado con **Java 21 + Spring Boot**, imprelementand **arquitectura hexagonal**, **DDD**, **consistencia transaccional** y **event-driven design** mediante el **Outbox Pattern**.
 
-Este proyecto está diseñado explícitamente para ser mostrado en un **CV técnico**, priorizando decisiones arquitectónicas reales por encima de ejemplos simplificados.
+Este proyecto: modela reglas de negocio reales, flujo de estados, eventos de dominio y mecanismos de resiliencia usados en sistemas productivos.
 
 ---
 
-## 🧩 Problemática que resuelve
+## 🧩 Contexto del dominio
 
-Gestiona el ciclo de vida completo de una orden:
+El sistema gestiona el ciclo de vida completo de una orden:
 
-- Creación de órdenes
-- Confirmación
-- Pago
-- Cancelación
-- Envío
+* Creación de órdenes
+* Confirmación
+* Pago
+* Envío
+* Cancelación (con reglas de negocio dependientes del tiempo)
 
-Garantizando:
+Cada transición:
 
-- Reglas de negocio consistentes
-- Transiciones de estado válidas
-- Emisión confiable de eventos de dominio
-- Integración eventual con otros sistemas (Kafka / mensajería)
+* Valida reglas de dominio
+* Registra historial de estados
+* Emite **eventos de dominio**
 
 ---
 
 ## 🏗️ Arquitectura
 
-### Arquitectura Hexagonal (Ports & Adapters)
+El proyecto sigue **Arquitectura Hexagonal (Ports & Adapters)**, con separación estricta entre dominio y tecnología.
 
-La aplicación está dividida claramente en:
+```
+src/main/java/com/abr/orders
+├── domain
+│   ├── model
+│   ├── event
+│   ├── exception
+│   └── ports
+│       ├── in
+│       └── out
+│
+├── application
+│   └── service
+│
+├── infrastructure
+│   ├── persistence
+│   ├── outbox
+│   │   ├── entity
+│   │   ├── repository
+│   │   ├── adapter
+│   │   └── relay
+│   ├── rest
+│   └── config
+│
+└── shared
+```
 
-- **domain** → Modelo de dominio puro (sin Spring)
-- **application** → Casos de uso (services / ports in)
-- **infrastructure** → Persistencia, REST, outbox, adapters
+### Principios clave
 
-Esto permite:
-
-- Independencia del framework
-- Alta testabilidad
-- Evolución segura del dominio
-
----
-
-## 📦 Domain-Driven Design (DDD)
-
-- Aggregate Root: **Order**
-- Entidades de valor: `OrderItem`, `Money`
-- Reglas de negocio encapsuladas en el dominio
-- Eventos de dominio explícitos:
-  - `OrderCreatedEvent`
-  - `OrderConfirmedEvent`
-  - `OrderPaidEvent`
-  - `OrderCancelledEvent`
-  - `OrderShippedEvent`
-
----
-
-## 🔔 Event-Driven Architecture
-
-### Transactional Outbox Pattern
-
-Los eventos de dominio **no se publican directamente**.
-
-Flujo:
-
-1. El dominio genera eventos
-2. Se persisten en `outbox_events` dentro de la misma transacción
-3. Un **Outbox Relay** los procesa de forma asíncrona
-4. Se publican a un adaptador externo (Kafka / Message Broker)
-
-Esto garantiza:
-
-- Consistencia transaccional
-- No pérdida de eventos
-- Idempotencia
+* El **dominio no depende de Spring ni JPA**
+* La infraestructura implementa puertos
+* Los casos de uso orquestan, no contienen lógica de negocio
 
 ---
 
-## 🔁 Retry & Backoff
+## 📦 Outbox Pattern (Consistencia + Eventual Delivery)
 
-El Outbox Relay implementa:
+El sistema implementa **Outbox Pattern realista**, como se usa en arquitecturas distribuidas.
 
-- Reintentos automáticos
-- Backoff progresivo
-- Límite máximo de intentos
-- Estados:
-  - `PENDING`
-  - `SENT`
-  - `FAILED`
+### 🎯 Problema que resuelve
 
-Diseñado para producción real.
+Evitar inconsistencias entre:
+
+* Estado persistido de la orden
+* Publicación de eventos hacia otros sistemas
+
+### 🛠️ Solución aplicada
+
+1. El agregado `Order` genera **eventos de dominio**
+2. En la misma transacción:
+
+   * Se guarda la orden
+   * Se persiste el evento en `outbox_events`
+3. Un **Outbox Relay** desacoplado:
+
+   * Lee eventos `PENDING`
+   * Aplica retry con backoff
+   * Marca eventos como `SENT` o `FAILED`
+
+👉 **No hay publicación directa desde el dominio**
+
+---
+
+## 🔁 Retry + Backoff
+
+El relay implementa retry con backoff incremental:
+
+| Intento | Delay     |
+| ------- | --------- |
+| 1       | inmediato |
+| 2       | 1s        |
+| 3       | 5s        |
+| 4       | 15s       |
+| 5       | 30s       |
+
+Características:
+
+* Control de intentos máximos
+* Timestamp del último intento
+* Estados explícitos: `PENDING`, `SENT`, `FAILED`
+* Scheduler configurable
+
+---
+
+## 🔐 Consistencia y concurrencia
+
+* Control de concurrencia optimista (`@Version`)
+* Transacciones explícitas en casos de uso
+* Idempotency keys para evitar duplicados
 
 ---
 
 ## 🧪 Testing
 
-- Tests de dominio
-- Tests de application services
-- Tests de controladores REST
+Incluye pruebas para:
 
-El dominio se prueba **sin Spring**, garantizando aislamiento real.
+* Dominio (reglas de negocio)
+* Casos de uso
+* Controladores REST
 
----
-
-## 🛠️ Stack Tecnológico
-
-- Java 17
-- Spring Boot
-- Spring Data JPA
-- Hibernate
-- PostgreSQL / H2
-- Maven
-- Lombok
-- JUnit 5
+Los tests validan comportamiento, no implementación.
 
 ---
 
-## 🚀 Cómo ejecutar
+## 🚀 Cómo ejecutar el proyecto
+
+### Requisitos
+
+* Java 21+
+* Maven
+* Base de datos compatible con JPA (ej: PostgreSQL)
+
+### Pasos
 
 ```bash
-mvn spring-boot:run
+mvn clean spring-boot:run
 ```
+
+La aplicación expone endpoints REST para gestionar órdenes y sus transiciones.
+
 ---
 
+## 🧭 Estado del proyecto
+
+✔ Arquitectura estable
+✔ Dominio rico
+✔ Outbox Pattern completo
+✔ Preparado para integración futura con Kafka / RabbitMQ
+
+### Posibles extensiones
+
+* Integración real con Kafka
+* Consumer de eventos
+* Observabilidad (metrics, tracing)
+* Dead Letter Queue
+
+---
